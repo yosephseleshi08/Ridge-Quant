@@ -1,14 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Candle, ConnectionMode, SymbolCode, Timeframe } from '../types/market';
+import {
+  DEFAULT_API_BASE_URL,
+  DEFAULT_MARKET_LIMIT,
+  classifyRequestError,
+  fetchHealth,
+  fetchMarket,
+  fetchOlderHistory,
+} from '../utils/apiClient';
 import {
   advanceSimulatedCandle,
   generateSimulatedHistory,
-  normalizeMarketResponse,
 } from '../utils/marketSimulator';
 
-const API_BASE_URL = 'http://localhost:8000/api/market';
 const POLL_INTERVAL_MS = 1000;
-const REQUEST_TIMEOUT_MS = 850;
+const REQUEST_TIMEOUT_MS = 3500;
 
 export type MarketUpdateBatch =
   | {
@@ -40,8 +46,15 @@ function areCandlesEqual(a: Candle, b: Candle): boolean {
   );
 }
 
-export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
+export function useMarketFeed(
+  symbol: SymbolCode,
+  timeframe: Timeframe,
+  apiBaseUrl: string = DEFAULT_API_BASE_URL,
+  reconnectVersion: number = 0
+) {
   const [mode, setMode] = useState<ConnectionMode>('SIMULATED');
+  const [isConnecting, setIsConnecting] = useState<boolean>(false);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [latestCandle, setLatestCandle] = useState<Candle | null>(null);
   const [storedBarsReturned, setStoredBarsReturned] = useState<number>(0);
   const [batch, setBatch] = useState<MarketUpdateBatch | null>(null);
@@ -49,6 +62,13 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
   const candlesRef = useRef<Candle[]>([]);
   const modeRef = useRef<ConnectionMode>('SIMULATED');
   const versionRef = useRef<number>(0);
+
+  const loadOlderHistory = useCallback(
+    async (beforeUnixSeconds: number, signal?: AbortSignal) => {
+      return fetchOlderHistory(apiBaseUrl, symbol, timeframe, beforeUnixSeconds, signal);
+    },
+    [apiBaseUrl, symbol, timeframe]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -62,6 +82,8 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
     versionRef.current += 1;
 
     setMode('SIMULATED');
+    setConnectionError(null);
+    setIsConnecting(true);
     setLatestCandle(initialSimulated[initialSimulated.length - 1] ?? null);
     setStoredBarsReturned(initialSimulated.length);
     setBatch({
@@ -80,6 +102,7 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
 
       modeRef.current = 'LIVE';
       setMode('LIVE');
+      setConnectionError(null);
       setLatestCandle(incoming[incoming.length - 1] ?? null);
       setStoredBarsReturned(barCount);
 
@@ -144,10 +167,11 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
       });
     };
 
-    const emitSimulatedTick = () => {
+    const emitSimulatedTick = (errorReason: string) => {
       const wasLive = modeRef.current === 'LIVE';
       modeRef.current = 'SIMULATED';
       setMode('SIMULATED');
+      setConnectionError(errorReason);
 
       if (wasLive || candlesRef.current.length === 0) {
         const fresh = generateSimulatedHistory(symbol, timeframe);
@@ -190,7 +214,7 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
       });
     };
 
-    const poll = async (allowSimulatedTick: boolean) => {
+    const poll = async (allowSimulatedTick: boolean, isInitialProbe: boolean) => {
       if (cancelled || inFlight) return;
       inFlight = true;
 
@@ -199,30 +223,25 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
       const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
       try {
-        const url = `${API_BASE_URL}?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}`;
-        const response = await fetch(url, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-          signal: controller.signal,
-          cache: 'no-store',
-        });
-
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-
-        const payload: unknown = await response.json();
-        const normalized = normalizeMarketResponse(payload);
-        if (!normalized) {
-          throw new Error('Invalid candle payload');
-        }
+        // Require BOTH /api/health and /api/market to succeed with real candles before reporting LIVE
+        const [, marketResult] = await Promise.all([
+          fetchHealth(apiBaseUrl, controller.signal),
+          fetchMarket(apiBaseUrl, symbol, timeframe, controller.signal, DEFAULT_MARKET_LIMIT),
+        ]);
 
         if (!cancelled) {
-          emitLiveCandles(normalized.candles, normalized.storedBarsReturned);
+          emitLiveCandles(marketResult.candles, marketResult.storedBarsReturned);
         }
-      } catch {
-        if (!cancelled && allowSimulatedTick) {
-          emitSimulatedTick();
+      } catch (err) {
+        if (!cancelled) {
+          const reason = classifyRequestError(err, apiBaseUrl);
+          if (allowSimulatedTick) {
+            emitSimulatedTick(reason);
+          } else {
+            modeRef.current = 'SIMULATED';
+            setMode('SIMULATED');
+            setConnectionError(reason);
+          }
         }
       } finally {
         window.clearTimeout(timeoutId);
@@ -230,15 +249,18 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
         if (activeController === controller) {
           activeController = null;
         }
+        if (!cancelled && isInitialProbe) {
+          setIsConnecting(false);
+        }
       }
     };
 
-    // Immediate probe on symbol/timeframe change (keep initial simulated history intact if offline)
-    void poll(false);
+    // Immediate probe on mount, Connect click, or symbol/timeframe change
+    void poll(false, true);
 
     // Poll every 1 second thereafter
     const intervalId = window.setInterval(() => {
-      void poll(true);
+      void poll(true, false);
     }, POLL_INTERVAL_MS);
 
     return () => {
@@ -248,7 +270,15 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
         activeController.abort();
       }
     };
-  }, [symbol, timeframe]);
+  }, [symbol, timeframe, apiBaseUrl, reconnectVersion]);
 
-  return { mode, latestCandle, storedBarsReturned, batch };
+  return {
+    mode,
+    isConnecting,
+    connectionError,
+    latestCandle,
+    storedBarsReturned,
+    batch,
+    loadOlderHistory,
+  };
 }
