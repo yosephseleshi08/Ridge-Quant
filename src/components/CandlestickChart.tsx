@@ -6,24 +6,30 @@ import {
   CrosshairMode,
   IChartApi,
   ISeriesApi,
+  LogicalRange,
   UTCTimestamp,
   createChart,
 } from 'lightweight-charts';
 import { MarketUpdateBatch } from '../hooks/useMarketFeed';
-import { Candle, SYMBOL_SPECS, SymbolCode, Timeframe } from '../types/market';
+import { Candle, ConnectionMode, SYMBOL_SPECS, SymbolCode, Timeframe } from '../types/market';
 import { formatPrice } from '../utils/marketSimulator';
 
 const HIGHER_TIMEFRAMES = new Set<Timeframe>(['D1', 'W1', 'MN1', 'MN3', 'MN6', 'Y1']);
 
 interface CandlestickChartProps {
   symbol: SymbolCode;
+  mode: ConnectionMode;
   batch: MarketUpdateBatch | null;
   latestCandle: Candle | null;
   barCount: number;
+  isLoadingOlder: boolean;
+  droppedBarCount: number;
+  onLoadOlderHistory: () => void;
 }
 
 const INITIAL_VISIBLE_BARS = 95;
 const RIGHT_OFFSET_BARS = 8;
+const LOAD_OLDER_THRESHOLD_BARS = 20;
 
 function toChartCandle(candle: Candle): CandlestickData<UTCTimestamp> {
   return {
@@ -37,16 +43,30 @@ function toChartCandle(candle: Candle): CandlestickData<UTCTimestamp> {
 
 export function CandlestickChart({
   symbol,
+  mode,
   batch,
   latestCandle,
   barCount,
+  isLoadingOlder,
+  droppedBarCount,
+  onLoadOlderHistory,
 }: CandlestickChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const hoveredRef = useRef<boolean>(false);
+  const modeRef = useRef<ConnectionMode>(mode);
+  const onLoadOlderRef = useRef(onLoadOlderHistory);
 
   const [hoveredCandle, setHoveredCandle] = useState<Candle | null>(null);
+
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  useEffect(() => {
+    onLoadOlderRef.current = onLoadOlderHistory;
+  }, [onLoadOlderHistory]);
 
   // Initialize chart instance once and keep it resized cleanly via ResizeObserver
   useEffect(() => {
@@ -153,7 +173,15 @@ export function CandlestickChart({
       }
     };
 
+    const handleVisibleLogicalRangeChange = (range: LogicalRange | null) => {
+      if (!range || modeRef.current !== 'LIVE') return;
+      if (range.from < LOAD_OLDER_THRESHOLD_BARS) {
+        onLoadOlderRef.current();
+      }
+    };
+
     chart.subscribeCrosshairMove(handleCrosshairMove);
+    chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleLogicalRangeChange);
 
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -168,6 +196,7 @@ export function CandlestickChart({
 
     return () => {
       resizeObserver.disconnect();
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleLogicalRangeChange);
       chart.unsubscribeCrosshairMove(handleCrosshairMove);
       chart.remove();
       chartRef.current = null;
@@ -210,6 +239,25 @@ export function CandlestickChart({
     chart.timeScale().applyOptions({
       timeVisible: !HIGHER_TIMEFRAMES.has(batch.timeframe),
     });
+
+    if (batch.kind === 'clear') {
+      series.setData([]);
+      hoveredRef.current = false;
+      setHoveredCandle(null);
+      return;
+    }
+
+    if (batch.kind === 'prepend') {
+      const savedRange = chart.timeScale().getVisibleLogicalRange();
+      series.setData(batch.candles.map(toChartCandle));
+      if (savedRange) {
+        chart.timeScale().setVisibleLogicalRange({
+          from: savedRange.from + batch.addedCount,
+          to: savedRange.to + batch.addedCount,
+        });
+      }
+      return;
+    }
 
     if (batch.kind === 'reset') {
       const savedRange = batch.preserveView
@@ -278,6 +326,26 @@ export function CandlestickChart({
               <span className="text-slate-500">
                 {barCount.toLocaleString()} bars
               </span>
+            </>
+          )}
+          {mode === 'SIMULATED' && (
+            <>
+              <span className="text-slate-700" aria-hidden="true">·</span>
+              <span className="text-amber-400">simulated</span>
+            </>
+          )}
+          {droppedBarCount > 0 && mode === 'LIVE' && (
+            <>
+              <span className="text-slate-700" aria-hidden="true">·</span>
+              <span className="text-amber-400/90">
+                {droppedBarCount} invalid skipped
+              </span>
+            </>
+          )}
+          {isLoadingOlder && (
+            <>
+              <span className="text-slate-700" aria-hidden="true">·</span>
+              <span className="text-slate-400">loading history…</span>
             </>
           )}
         </div>

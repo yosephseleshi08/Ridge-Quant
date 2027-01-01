@@ -1,5 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { ChevronDown, X } from 'lucide-react';
+import { ChevronDown, RefreshCw } from 'lucide-react';
 import {
   ConnectionMode,
   SYMBOLS,
@@ -7,73 +6,49 @@ import {
   TIMEFRAME_GROUPS,
   Timeframe,
 } from '../types/market';
-import { DEFAULT_API_BASE_URL, normalizeApiBaseUrl } from '../utils/apiClient';
 
 interface TopBarProps {
   symbol: SymbolCode;
   timeframe: Timeframe;
   mode: ConnectionMode;
-  apiBaseUrl: string;
-  storedInputUrl: string;
-  isConnecting: boolean;
+  isChecking: boolean;
   connectionError: string | null;
   onSymbolChange: (symbol: SymbolCode) => void;
   onTimeframeChange: (timeframe: Timeframe) => void;
-  onConnect: (rawUrl: string) => { error?: string };
-  onResetUrl: () => void;
+  onReconnect: () => void;
+  onExitSimulated: () => void;
 }
+
+const STATUS_STYLES: Record<ConnectionMode, { dot: string; text: string }> = {
+  LIVE: { dot: 'bg-[#10b981]', text: 'text-[#10b981]' },
+  CONNECTING: { dot: 'bg-sky-400', text: 'text-sky-400' },
+  DISCONNECTED: { dot: 'bg-[#ef4444]', text: 'text-[#ef4444]' },
+  SIMULATED: { dot: 'bg-[#f59e0b]', text: 'text-[#f59e0b]' },
+};
 
 export function TopBar({
   symbol,
   timeframe,
   mode,
-  apiBaseUrl,
-  storedInputUrl,
-  isConnecting,
+  isChecking,
   connectionError,
   onSymbolChange,
   onTimeframeChange,
-  onConnect,
-  onResetUrl,
+  onReconnect,
+  onExitSimulated,
 }: TopBarProps) {
-  const [draftUrl, setDraftUrl] = useState<string>(storedInputUrl);
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const statusStyle = STATUS_STYLES[mode];
 
-  // Sync draft when stored URL changes (e.g., after normalization or reset)
-  useEffect(() => {
-    setDraftUrl(storedInputUrl);
-    setValidationError(null);
-  }, [storedInputUrl]);
-
-  const isLive = mode === 'LIVE';
-  const activeError = validationError ?? connectionError;
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const preview = normalizeApiBaseUrl(draftUrl);
-    if (preview.error) {
-      setValidationError(preview.error);
-      return;
-    }
-    setValidationError(null);
-    setDraftUrl(preview.normalizedInput);
-    const result = onConnect(draftUrl);
-    if (result.error) {
-      setValidationError(result.error);
-    }
-  };
-
-  const handleClear = () => {
-    setDraftUrl('');
-    setValidationError(null);
-    onResetUrl();
-  };
-
-  const statusTooltip = isLive
-    ? `Connected to ${apiBaseUrl}`
-    : activeError
-      ? `SIMULATED (${apiBaseUrl}) — ${activeError}`
-      : `SIMULATED — connecting to ${apiBaseUrl}`;
+  const statusTooltip =
+    mode === 'LIVE'
+      ? 'Receiving validated real MT5 data via secure server proxy (/api/*)'
+      : mode === 'CONNECTING'
+        ? 'Checking /api/health and /api/market via server proxy…'
+        : mode === 'SIMULATED'
+          ? 'Opt-in simulated preview — NOT real Exness MT5 prices'
+          : connectionError
+            ? `Disconnected — ${connectionError}`
+            : 'Disconnected from FastAPI / MT5 backend';
 
   return (
     <header className="min-h-12 w-full shrink-0 bg-[#0f172a] border-b border-slate-800/80 px-3 sm:px-4 py-1.5 md:py-0 flex flex-wrap md:flex-nowrap items-center justify-between gap-2 sm:gap-3 select-none">
@@ -154,76 +129,43 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Right: Compact API URL Input + Connect + Status Dot */}
-      <div className="flex items-center gap-2 shrink-0 w-full md:w-auto justify-end">
-        <form
-          onSubmit={handleSubmit}
-          className="flex items-center gap-1.5 min-w-0 flex-1 md:flex-initial"
-          noValidate
-        >
-          <div className="relative flex items-center min-w-0 flex-1 md:flex-initial">
-            <label htmlFor="api-base-url-input" className="sr-only">
-              Backend API URL
-            </label>
-            <input
-              id="api-base-url-input"
-              type="url"
-              inputMode="url"
-              spellCheck={false}
-              autoComplete="off"
-              value={draftUrl}
-              onChange={(event) => {
-                setDraftUrl(event.target.value);
-                if (validationError) setValidationError(null);
-              }}
-              placeholder={DEFAULT_API_BASE_URL}
-              title={`Backend API Base URL (default: ${DEFAULT_API_BASE_URL})`}
-              className={`w-full md:w-44 lg:w-52 bg-[#080c14] border rounded-md pl-2.5 py-1 text-[11px] font-mono text-slate-200 placeholder:text-slate-500 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
-                draftUrl ? 'pr-6' : 'pr-2.5'
-              } ${
-                validationError
-                  ? 'border-red-500/80'
-                  : 'border-slate-700/80 hover:border-slate-600'
-              }`}
-            />
-            {draftUrl && (
-              <button
-                type="button"
-                onClick={handleClear}
-                aria-label="Reset API URL to default"
-                title={`Reset to ${DEFAULT_API_BASE_URL}`}
-                className="absolute right-1.5 p-0.5 text-slate-500 hover:text-slate-200 transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/70 rounded"
-              >
-                <X className="h-3 w-3" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-
+      {/* Right: Reconnect control + Honest 4-state status indicator */}
+      <div className="flex items-center gap-2.5 shrink-0 w-full md:w-auto justify-end">
+        {mode === 'SIMULATED' ? (
           <button
-            type="submit"
-            disabled={isConnecting}
-            className="px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-100 border border-slate-700/80 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+            type="button"
+            onClick={onExitSimulated}
+            className="px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70"
           >
-            {isConnecting ? 'Checking…' : isLive ? 'Reconnect' : 'Connect'}
+            Switch to Live
           </button>
-        </form>
+        ) : (
+          <button
+            type="button"
+            onClick={onReconnect}
+            disabled={isChecking}
+            title="Reconnect to MT5 backend via server proxy"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-100 border border-slate-700/80 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+          >
+            <RefreshCw
+              className={`h-3 w-3 ${isChecking ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            {isChecking ? 'Checking…' : 'Reconnect'}
+          </button>
+        )}
 
-        {/* Connection Status Dot */}
         <div
-          className="flex items-center gap-1.5 shrink-0 pl-1"
+          className="flex items-center gap-1.5 shrink-0 pl-0.5"
           aria-live="polite"
           title={statusTooltip}
         >
           <span
-            className={`h-2 w-2 rounded-full shrink-0 ${
-              isLive ? 'bg-[#10b981]' : 'bg-[#f59e0b]'
-            }`}
+            className={`h-2 w-2 rounded-full shrink-0 ${statusStyle.dot}`}
             aria-hidden="true"
           />
           <span
-            className={`text-[11px] font-mono font-medium tracking-wider whitespace-nowrap shrink-0 ${
-              isLive ? 'text-[#10b981]' : 'text-[#f59e0b]'
-            }`}
+            className={`text-[11px] font-mono font-medium tracking-wider whitespace-nowrap shrink-0 ${statusStyle.text}`}
           >
             {mode}
           </span>

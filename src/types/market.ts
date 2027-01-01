@@ -38,7 +38,7 @@ export const TIMEFRAME_GROUPS: readonly (readonly Timeframe[])[] = [
   ['MN1', 'MN3', 'MN6', 'Y1'],
 ];
 
-export type ConnectionMode = 'LIVE' | 'SIMULATED';
+export type ConnectionMode = 'CONNECTING' | 'LIVE' | 'DISCONNECTED' | 'SIMULATED';
 
 export interface Candle {
   time: number; // unix timestamp in seconds

@@ -1,164 +1,68 @@
 import { SymbolCode, Timeframe } from '../types/market';
-import { NormalizedMarketResponse, normalizeMarketResponse } from './marketSimulator';
+import {
+  NormalizedHealthResponse,
+  NormalizedMarketResponse,
+  normalizeHealthResponse,
+  normalizeMarketResponse,
+} from './marketSimulator';
 
-export const DEFAULT_API_BASE_URL = 'http://localhost:8000';
-export const API_BASE_URL_STORAGE_KEY = 'ridge_quant_api_base_url';
 export const DEFAULT_MARKET_LIMIT = 3000;
 export const DEFAULT_OLDER_HISTORY_LIMIT = 500;
 
-export interface NormalizeUrlResult {
-  baseUrl: string;
-  normalizedInput: string;
-  isDefault: boolean;
-  error?: string;
-}
-
-/**
- * Normalizes a user-supplied backend API base URL:
- * - trims whitespace
- * - strips trailing slashes
- * - allows empty string (falls back to DEFAULT_API_BASE_URL)
- * - requires http:// or https:// for non-empty values
- */
-export function normalizeApiBaseUrl(raw: string): NormalizeUrlResult {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-
-  if (!trimmed) {
-    return {
-      baseUrl: DEFAULT_API_BASE_URL,
-      normalizedInput: '',
-      isDefault: true,
-    };
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return {
-      baseUrl: DEFAULT_API_BASE_URL,
-      normalizedInput: trimmed,
-      isDefault: true,
-      error: 'Enter a valid http(s) URL',
-    };
-  }
-
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    return {
-      baseUrl: DEFAULT_API_BASE_URL,
-      normalizedInput: trimmed,
-      isDefault: true,
-      error: 'URL must start with https:// or http://',
-    };
-  }
-
-  // Strip trailing slashes from origin + pathname (dropping accidental query/hash)
-  const cleanPath = parsed.pathname.replace(/\/+$/, '');
-  const normalized = `${parsed.origin}${cleanPath}`;
-
-  return {
-    baseUrl: normalized,
-    normalizedInput: normalized,
-    isDefault: normalized === DEFAULT_API_BASE_URL,
-  };
-}
-
-export function loadStoredApiBaseUrl(): string {
-  try {
-    const raw = window.localStorage.getItem(API_BASE_URL_STORAGE_KEY) ?? '';
-    const result = normalizeApiBaseUrl(raw);
-    if (result.error) {
-      return '';
-    }
-    return result.normalizedInput;
-  } catch {
-    return '';
-  }
-}
-
-export function saveStoredApiBaseUrl(raw: string): NormalizeUrlResult {
-  const result = normalizeApiBaseUrl(raw);
-  if (result.error) {
-    return result;
-  }
-
-  try {
-    if (!result.normalizedInput) {
-      window.localStorage.removeItem(API_BASE_URL_STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(API_BASE_URL_STORAGE_KEY, result.normalizedInput);
-    }
-  } catch {
-    // Ignore storage quota/privacy restrictions
-  }
-
-  return result;
-}
-
-export function buildHealthUrl(baseUrl: string): string {
-  const clean = baseUrl.replace(/\/+$/, '');
-  return `${clean}/api/health`;
+export function buildHealthUrl(): string {
+  return '/api/health';
 }
 
 export function buildMarketUrl(
-  baseUrl: string,
   symbol: SymbolCode,
   timeframe: Timeframe,
   limit: number = DEFAULT_MARKET_LIMIT
 ): string {
-  const clean = baseUrl.replace(/\/+$/, '');
-  return `${clean}/api/market?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&limit=${encodeURIComponent(String(limit))}`;
+  return `/api/market?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&limit=${encodeURIComponent(String(limit))}`;
 }
 
 export function buildOlderHistoryUrl(
-  baseUrl: string,
   symbol: SymbolCode,
   timeframe: Timeframe,
   beforeUnixSeconds: number,
   limit: number = DEFAULT_OLDER_HISTORY_LIMIT
 ): string {
-  const clean = baseUrl.replace(/\/+$/, '');
-  return `${clean}/api/history/older?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&before=${encodeURIComponent(String(Math.floor(beforeUnixSeconds)))}&limit=${encodeURIComponent(String(limit))}`;
+  return `/api/history/older?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&before=${encodeURIComponent(String(Math.floor(beforeUnixSeconds)))}&limit=${encodeURIComponent(String(limit))}`;
 }
 
-function isLocalhostHost(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+async function readErrorMessage(response: Response, prefix: string): Promise<string> {
+  try {
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      const payload = (await response.json()) as Record<string, unknown>;
+      const candidate = payload.error ?? payload.detail ?? payload.message;
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim().slice(0, 180);
+      }
+    }
+  } catch {
+    // Fall through to generic status message
+  }
+  return `${prefix} HTTP ${response.status}`;
 }
 
-export function classifyRequestError(error: unknown, baseUrl: string): string {
+export function classifyRequestError(error: unknown): string {
   if (error instanceof DOMException && error.name === 'AbortError') {
-    return 'Request timeout';
+    return 'Request timed out waiting for server proxy';
   }
   if (error instanceof Error) {
-    if (error.message.startsWith('HTTP ') || error.message.startsWith('Health ') || error.message.startsWith('Market ')) {
-      return error.message;
-    }
-    if (error.message === 'Invalid candle payload') {
-      return 'Empty or invalid candles';
-    }
     if (error.name === 'TypeError') {
-      try {
-        const target = new URL(baseUrl);
-        if (
-          typeof window !== 'undefined' &&
-          window.location.protocol === 'https:' &&
-          target.protocol === 'http:' &&
-          !isLocalhostHost(target.hostname)
-        ) {
-          return 'Blocked (HTTP on HTTPS page)';
-        }
-      } catch {
-        // Fall through
-      }
-      return 'Unreachable or CORS blocked';
+      return 'Unable to reach Ridge Quant server proxy';
     }
-    return error.message;
+    if (error.message.trim()) {
+      return error.message.trim();
+    }
   }
   return 'Connection failed';
 }
 
-export async function fetchHealth(baseUrl: string, signal: AbortSignal): Promise<void> {
-  const response = await fetch(buildHealthUrl(baseUrl), {
+export async function fetchHealth(signal: AbortSignal): Promise<NormalizedHealthResponse> {
+  const response = await fetch(buildHealthUrl(), {
     method: 'GET',
     headers: { Accept: 'application/json' },
     signal,
@@ -166,18 +70,24 @@ export async function fetchHealth(baseUrl: string, signal: AbortSignal): Promise
   });
 
   if (!response.ok) {
-    throw new Error(`Health HTTP ${response.status}`);
+    throw new Error(await readErrorMessage(response, 'Health'));
   }
+
+  const payload: unknown = await response.json();
+  const normalized = normalizeHealthResponse(payload);
+  if (!normalized.ok) {
+    throw new Error(normalized.reason ?? 'Backend health check failed');
+  }
+  return normalized;
 }
 
 export async function fetchMarket(
-  baseUrl: string,
   symbol: SymbolCode,
   timeframe: Timeframe,
   signal: AbortSignal,
   limit: number = DEFAULT_MARKET_LIMIT
 ): Promise<NormalizedMarketResponse> {
-  const response = await fetch(buildMarketUrl(baseUrl, symbol, timeframe, limit), {
+  const response = await fetch(buildMarketUrl(symbol, timeframe, limit), {
     method: 'GET',
     headers: { Accept: 'application/json' },
     signal,
@@ -185,20 +95,19 @@ export async function fetchMarket(
   });
 
   if (!response.ok) {
-    throw new Error(`Market HTTP ${response.status}`);
+    throw new Error(await readErrorMessage(response, 'Market'));
   }
 
   const payload: unknown = await response.json();
   const normalized = normalizeMarketResponse(payload);
   if (!normalized) {
-    throw new Error('Invalid candle payload');
+    throw new Error('No valid MT5 candles returned for this pair/timeframe');
   }
 
   return normalized;
 }
 
 export async function fetchOlderHistory(
-  baseUrl: string,
   symbol: SymbolCode,
   timeframe: Timeframe,
   beforeUnixSeconds: number,
@@ -206,7 +115,7 @@ export async function fetchOlderHistory(
   limit: number = DEFAULT_OLDER_HISTORY_LIMIT
 ): Promise<NormalizedMarketResponse> {
   const response = await fetch(
-    buildOlderHistoryUrl(baseUrl, symbol, timeframe, beforeUnixSeconds, limit),
+    buildOlderHistoryUrl(symbol, timeframe, beforeUnixSeconds, limit),
     {
       method: 'GET',
       headers: { Accept: 'application/json' },
@@ -216,13 +125,13 @@ export async function fetchOlderHistory(
   );
 
   if (!response.ok) {
-    throw new Error(`History HTTP ${response.status}`);
+    throw new Error(await readErrorMessage(response, 'History'));
   }
 
   const payload: unknown = await response.json();
-  const normalized = normalizeMarketResponse(payload);
+  const normalized = normalizeMarketResponse(payload, { allowEmpty: true });
   if (!normalized) {
-    throw new Error('Invalid candle payload');
+    throw new Error('Invalid historical candle response');
   }
 
   return normalized;

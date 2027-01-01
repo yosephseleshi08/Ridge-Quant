@@ -159,30 +159,110 @@ export function advanceSimulatedCandle(
 export interface NormalizedMarketResponse {
   candles: Candle[];
   storedBarsReturned: number;
+  droppedCount: number;
+  symbol?: string;
+  timeframe?: string;
+}
+
+export interface NormalizedHealthResponse {
+  ok: boolean;
+  reason?: string;
+}
+
+const OHLC_EPSILON = 1e-12;
+
+/**
+ * Validates /api/health payloads so we never report LIVE when MT5 itself reports disconnected.
+ */
+export function normalizeHealthResponse(raw: unknown): NormalizedHealthResponse {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, reason: 'Invalid health response' };
+  }
+
+  const record = raw as Record<string, unknown>;
+
+  if (record.ok === false || record.healthy === false) {
+    return {
+      ok: false,
+      reason:
+        typeof record.error === 'string' && record.error.trim()
+          ? record.error.trim()
+          : 'Backend reported unhealthy status',
+    };
+  }
+
+  if (record.mt5_connected === false || record.connected === false) {
+    return {
+      ok: false,
+      reason: 'FastAPI reachable, but MT5 terminal is disconnected',
+    };
+  }
+
+  if (typeof record.status === 'string') {
+    const status = record.status.trim().toLowerCase();
+    if (status === 'error' || status === 'degraded' || status === 'disconnected' || status === 'offline') {
+      return {
+        ok: false,
+        reason:
+          typeof record.detail === 'string' && record.detail.trim()
+            ? record.detail.trim()
+            : `Backend status: ${record.status}`,
+      };
+    }
+  }
+
+  return { ok: true };
 }
 
 /**
- * Validates, sorts ascending by timestamp, and deduplicates candle payloads from the live API.
+ * Strictly validates, sorts ascending by timestamp, and deduplicates candle payloads from MT5.
+ * Malformed or inverted OHLC rows are rejected rather than mutated or fabricated.
  */
-export function normalizeMarketResponse(raw: unknown): NormalizedMarketResponse | null {
+export function normalizeMarketResponse(
+  raw: unknown,
+  options: { allowEmpty?: boolean } = {}
+): NormalizedMarketResponse | null {
   if (!raw || typeof raw !== 'object') {
     return null;
   }
 
-  const candidateList = Array.isArray((raw as { candles?: unknown }).candles)
-    ? (raw as { candles: unknown[] }).candles
+  const recordRoot = raw as Record<string, unknown>;
+  const candidateList = Array.isArray(recordRoot.candles)
+    ? recordRoot.candles
     : Array.isArray(raw)
       ? raw
       : null;
 
-  if (!candidateList || candidateList.length === 0) {
+  if (!candidateList) {
+    return null;
+  }
+
+  if (candidateList.length === 0) {
+    if (options.allowEmpty) {
+      return {
+        candles: [],
+        storedBarsReturned: 0,
+        droppedCount: 0,
+        symbol: typeof recordRoot.symbol === 'string' ? recordRoot.symbol : undefined,
+        timeframe: typeof recordRoot.timeframe === 'string' ? recordRoot.timeframe : undefined,
+      };
+    }
+    return null;
+  }
+
+  if (recordRoot.mt5_connected === false) {
     return null;
   }
 
   const byTime = new Map<number, Candle>();
+  let droppedCount = 0;
 
   for (const item of candidateList) {
-    if (!item || typeof item !== 'object') continue;
+    if (!item || typeof item !== 'object') {
+      droppedCount += 1;
+      continue;
+    }
+
     const record = item as Record<string, unknown>;
     const rawTime = Number(record.time);
     const open = Number(record.open);
@@ -192,22 +272,38 @@ export function normalizeMarketResponse(raw: unknown): NormalizedMarketResponse 
 
     if (
       !Number.isFinite(rawTime) ||
+      rawTime <= 0 ||
       !Number.isFinite(open) ||
       !Number.isFinite(high) ||
       !Number.isFinite(low) ||
-      !Number.isFinite(close)
+      !Number.isFinite(close) ||
+      open <= 0 ||
+      high <= 0 ||
+      low <= 0 ||
+      close <= 0
     ) {
+      droppedCount += 1;
       continue;
     }
 
-    // Accept unix seconds directly (and normalize milliseconds defensively)
+    // Reject inverted or inconsistent OHLC bars instead of inventing values
+    if (
+      high + OHLC_EPSILON < low ||
+      high + OHLC_EPSILON < Math.max(open, close) ||
+      low - OHLC_EPSILON > Math.min(open, close)
+    ) {
+      droppedCount += 1;
+      continue;
+    }
+
+    // Accept unix seconds directly (and normalize millisecond epoch if backend sends ms)
     const time = rawTime > 1e12 ? Math.floor(rawTime / 1000) : Math.floor(rawTime);
 
     byTime.set(time, {
       time,
       open,
-      high: Math.max(high, open, close),
-      low: Math.min(low, open, close),
+      high,
+      low,
       close,
     });
   }
@@ -217,14 +313,20 @@ export function normalizeMarketResponse(raw: unknown): NormalizedMarketResponse 
   }
 
   const candles = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
-  const rawStored = (raw as { stored_bars_returned?: unknown }).stored_bars_returned;
+  const rawStored = recordRoot.stored_bars_returned;
   const parsedStored = Number(rawStored);
   const storedBarsReturned =
     Number.isFinite(parsedStored) && parsedStored >= 0
       ? Math.floor(parsedStored)
       : candles.length;
 
-  return { candles, storedBarsReturned };
+  return {
+    candles,
+    storedBarsReturned,
+    droppedCount,
+    symbol: typeof recordRoot.symbol === 'string' ? recordRoot.symbol : undefined,
+    timeframe: typeof recordRoot.timeframe === 'string' ? recordRoot.timeframe : undefined,
+  };
 }
 
 export function formatPrice(price: number, symbol: SymbolCode): string {
