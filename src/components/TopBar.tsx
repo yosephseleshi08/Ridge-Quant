@@ -28,9 +28,18 @@ export function TopBar({
     <header className="h-12 w-full shrink-0 bg-[#0f172a] border-b border-slate-800/80 px-4 sm:px-5 flex items-center justify-between gap-4 select-none">
       {/* Left: App title + selectors */}
       <div className="flex items-center gap-4 sm:gap-6 min-w-0">
-        <h1 className="text-sm sm:text-[15px] font-semibold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
-          Chart Viewer
-        </h1>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <img
+            src="/assets/aistudio/Gemini_Generated_Image_3a284340.jpeg"
+            alt="Ridge Quant logo"
+            referrerPolicy="no-referrer"
+            className="h-8 w-8 rounded-md object-cover border border-slate-700/60 shrink-0"
+          />
+          <h1 className="text-[15px] sm:text-base leading-none text-slate-100 whitespace-nowrap shrink-0 flex items-baseline gap-1">
+            <span className="font-display font-bold tracking-tight">Ridge</span>
+            <span className="font-sans font-medium tracking-tight">Quant</span>
+          </h1>
+        </div>
 
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {/* Pair Selector Dropdown */}
