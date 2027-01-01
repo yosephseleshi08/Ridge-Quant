@@ -54,25 +54,28 @@ export function generateSimulatedHistory(
 ): Candle[] {
   const spec = SYMBOL_SPECS[symbol];
   const step = TIMEFRAME_SECONDS[timeframe];
-  const tfScale = Math.sqrt(step / TIMEFRAME_SECONDS.M5);
+  const tfScale = Math.min(Math.sqrt(step / TIMEFRAME_SECONDS.M5), 14);
   const vol = spec.baseVolatility * tfScale;
   const rng = createRng(hashSeed(`${symbol}:${timeframe}:${Math.floor(nowUnixSeconds / 3600)}`));
 
   const currentBucket = alignTimestamp(nowUnixSeconds, timeframe);
-  const startBucket = currentBucket - (HISTORY_BAR_COUNT - 1) * step;
+  // Keep yearly simulated timestamps valid and realistic in JS/lightweight-charts
+  const maxBars = timeframe === 'Y1' ? 50 : timeframe === 'MN6' ? 80 : timeframe === 'MN3' ? 120 : HISTORY_BAR_COUNT;
+  const startBucket = Math.max(0, currentBucket - (maxBars - 1) * step);
 
   const candles: Candle[] = [];
   let price = spec.basePrice * (1 + (rng() - 0.5) * 0.008);
   let regimeDrift = 0;
 
-  for (let i = 0; i < HISTORY_BAR_COUNT; i += 1) {
+  for (let i = 0; i < maxBars; i += 1) {
     // Gently shift market trend regime every ~18-30 bars
     if (i % 20 === 0) {
       regimeDrift = (rng() - 0.5) * vol * 0.45;
     }
 
     // Mild mean reversion toward base price so simulated pairs stay realistic
-    const pull = (spec.basePrice - price) * 0.008;
+    const pullStrength = tfScale > 8 ? 0.025 : 0.008;
+    const pull = (spec.basePrice - price) * pullStrength;
     const volatilityCluster = 0.65 + rng() * 0.9;
     const open = roundToPrecision(price, spec.precision);
     const bodyMove = boxMuller(rng) * vol * volatilityCluster + regimeDrift + pull;
@@ -153,10 +156,15 @@ export function advanceSimulatedCandle(
   return [...previousCandles.slice(0, -1), updatedBar];
 }
 
+export interface NormalizedMarketResponse {
+  candles: Candle[];
+  storedBarsReturned: number;
+}
+
 /**
  * Validates, sorts ascending by timestamp, and deduplicates candle payloads from the live API.
  */
-export function normalizeCandles(raw: unknown): Candle[] | null {
+export function normalizeMarketResponse(raw: unknown): NormalizedMarketResponse | null {
   if (!raw || typeof raw !== 'object') {
     return null;
   }
@@ -208,7 +216,15 @@ export function normalizeCandles(raw: unknown): Candle[] | null {
     return null;
   }
 
-  return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+  const candles = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+  const rawStored = (raw as { stored_bars_returned?: unknown }).stored_bars_returned;
+  const parsedStored = Number(rawStored);
+  const storedBarsReturned =
+    Number.isFinite(parsedStored) && parsedStored >= 0
+      ? Math.floor(parsedStored)
+      : candles.length;
+
+  return { candles, storedBarsReturned };
 }
 
 export function formatPrice(price: number, symbol: SymbolCode): string {

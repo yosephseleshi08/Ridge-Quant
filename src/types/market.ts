@@ -10,9 +10,33 @@ export const SYMBOLS = [
 
 export type SymbolCode = (typeof SYMBOLS)[number];
 
-export const TIMEFRAMES = ['M5', 'M15', 'H1', 'H4'] as const;
+export const TIMEFRAMES = [
+  'M3',
+  'M5',
+  'M10',
+  'M15',
+  'M30',
+  'M45',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'D1',
+  'W1',
+  'MN1',
+  'MN3',
+  'MN6',
+  'Y1',
+] as const;
 
 export type Timeframe = (typeof TIMEFRAMES)[number];
+
+export const TIMEFRAME_GROUPS: readonly (readonly Timeframe[])[] = [
+  ['M3', 'M5', 'M10', 'M15', 'M30', 'M45'],
+  ['H1', 'H2', 'H3', 'H4'],
+  ['D1', 'W1'],
+  ['MN1', 'MN3', 'MN6', 'Y1'],
+];
 
 export type ConnectionMode = 'LIVE' | 'SIMULATED';
 
@@ -42,8 +66,20 @@ export const SYMBOL_SPECS: Record<SymbolCode, SymbolSpec> = {
 };
 
 export const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
+  M3: 3 * 60,
   M5: 5 * 60,
+  M10: 10 * 60,
   M15: 15 * 60,
+  M30: 30 * 60,
+  M45: 45 * 60,
   H1: 60 * 60,
+  H2: 2 * 60 * 60,
+  H3: 3 * 60 * 60,
   H4: 4 * 60 * 60,
+  D1: 24 * 60 * 60,
+  W1: 7 * 24 * 60 * 60,
+  MN1: 30 * 24 * 60 * 60,
+  MN3: 90 * 24 * 60 * 60,
+  MN6: 180 * 24 * 60 * 60,
+  Y1: 365 * 24 * 60 * 60,
 };

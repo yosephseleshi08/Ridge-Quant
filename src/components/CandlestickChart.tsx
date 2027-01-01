@@ -10,13 +10,16 @@ import {
   createChart,
 } from 'lightweight-charts';
 import { MarketUpdateBatch } from '../hooks/useMarketFeed';
-import { Candle, SYMBOL_SPECS, SymbolCode } from '../types/market';
+import { Candle, SYMBOL_SPECS, SymbolCode, Timeframe } from '../types/market';
 import { formatPrice } from '../utils/marketSimulator';
+
+const HIGHER_TIMEFRAMES = new Set<Timeframe>(['D1', 'W1', 'MN1', 'MN3', 'MN6', 'Y1']);
 
 interface CandlestickChartProps {
   symbol: SymbolCode;
   batch: MarketUpdateBatch | null;
   latestCandle: Candle | null;
+  barCount: number;
 }
 
 const INITIAL_VISIBLE_BARS = 95;
@@ -36,6 +39,7 @@ export function CandlestickChart({
   symbol,
   batch,
   latestCandle,
+  barCount,
 }: CandlestickChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -203,6 +207,9 @@ export function CandlestickChart({
         minMove: spec.minMove,
       },
     });
+    chart.timeScale().applyOptions({
+      timeVisible: !HIGHER_TIMEFRAMES.has(batch.timeframe),
+    });
 
     if (batch.kind === 'reset') {
       const savedRange = batch.preserveView
@@ -265,6 +272,14 @@ export function CandlestickChart({
               {formatPrice(activeCandle.close, symbol)}
             </span>
           </span>
+          {barCount > 0 && (
+            <>
+              <span className="text-slate-700" aria-hidden="true">·</span>
+              <span className="text-slate-500">
+                {barCount.toLocaleString()} bars
+              </span>
+            </>
+          )}
         </div>
       )}
 

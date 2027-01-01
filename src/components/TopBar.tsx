@@ -3,7 +3,7 @@ import {
   ConnectionMode,
   SYMBOLS,
   SymbolCode,
-  TIMEFRAMES,
+  TIMEFRAME_GROUPS,
   Timeframe,
 } from '../types/market';
 
@@ -25,9 +25,9 @@ export function TopBar({
   const isLive = mode === 'LIVE';
 
   return (
-    <header className="h-12 w-full shrink-0 bg-[#0f172a] border-b border-slate-800/80 px-4 sm:px-5 flex items-center justify-between gap-4 select-none">
-      {/* Left: App title + selectors */}
-      <div className="flex items-center gap-4 sm:gap-6 min-w-0">
+    <header className="h-12 w-full shrink-0 bg-[#0f172a] border-b border-slate-800/80 px-4 sm:px-5 flex items-center justify-between gap-3 sm:gap-4 select-none">
+      {/* Left: Logo + Wordmark + Pair + Scrollable Grouped Timeframes */}
+      <div className="flex items-center gap-3 sm:gap-5 min-w-0 flex-1">
         <div className="flex items-center gap-2.5 shrink-0">
           <img
             src="/assets/aistudio/Gemini_Generated_Image_3a284340.jpeg"
@@ -41,9 +41,9 @@ export function TopBar({
           </h1>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           {/* Pair Selector Dropdown */}
-          <div className="relative flex items-center">
+          <div className="relative flex items-center shrink-0">
             <label htmlFor="pair-select" className="sr-only">
               Currency Pair
             </label>
@@ -65,30 +65,40 @@ export function TopBar({
             />
           </div>
 
-          {/* Timeframe Segmented Selector */}
+          {/* Compact Scrollable Grouped Timeframe Selector (16 Timeframes) */}
           <div
             role="group"
             aria-label="Timeframe"
-            className="flex items-center bg-[#080c14] border border-slate-800 rounded-md p-0.5"
+            className="flex items-center bg-[#080c14] border border-slate-800 rounded-md p-0.5 overflow-x-auto no-scrollbar max-w-full min-w-0"
           >
-            {TIMEFRAMES.map((tf) => {
-              const active = tf === timeframe;
-              return (
-                <button
-                  key={tf}
-                  type="button"
-                  onClick={() => onTimeframeChange(tf)}
-                  aria-pressed={active}
-                  className={`px-2.5 py-1 text-xs font-mono font-medium rounded-[4px] whitespace-nowrap shrink-0 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
-                    active
-                      ? 'bg-slate-800 text-slate-100'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {tf}
-                </button>
-              );
-            })}
+            {TIMEFRAME_GROUPS.map((group, groupIndex) => (
+              <div key={group[0]} className="flex items-center shrink-0">
+                {groupIndex > 0 && (
+                  <span
+                    className="w-px h-3.5 bg-slate-800 mx-1 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                {group.map((tf) => {
+                  const active = tf === timeframe;
+                  return (
+                    <button
+                      key={tf}
+                      type="button"
+                      onClick={() => onTimeframeChange(tf)}
+                      aria-pressed={active}
+                      className={`px-2 py-1 text-[11px] font-mono font-medium rounded-[4px] whitespace-nowrap shrink-0 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                        active
+                          ? 'bg-slate-800 text-slate-100'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {tf}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         </div>
       </div>

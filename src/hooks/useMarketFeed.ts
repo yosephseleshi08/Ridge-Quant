@@ -3,7 +3,7 @@ import { Candle, ConnectionMode, SymbolCode, Timeframe } from '../types/market';
 import {
   advanceSimulatedCandle,
   generateSimulatedHistory,
-  normalizeCandles,
+  normalizeMarketResponse,
 } from '../utils/marketSimulator';
 
 const API_BASE_URL = 'http://localhost:8000/api/market';
@@ -43,6 +43,7 @@ function areCandlesEqual(a: Candle, b: Candle): boolean {
 export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
   const [mode, setMode] = useState<ConnectionMode>('SIMULATED');
   const [latestCandle, setLatestCandle] = useState<Candle | null>(null);
+  const [storedBarsReturned, setStoredBarsReturned] = useState<number>(0);
   const [batch, setBatch] = useState<MarketUpdateBatch | null>(null);
 
   const candlesRef = useRef<Candle[]>([]);
@@ -62,6 +63,7 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
 
     setMode('SIMULATED');
     setLatestCandle(initialSimulated[initialSimulated.length - 1] ?? null);
+    setStoredBarsReturned(initialSimulated.length);
     setBatch({
       kind: 'reset',
       preserveView: false,
@@ -72,13 +74,14 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
       version: versionRef.current,
     });
 
-    const emitLiveCandles = (incoming: Candle[]) => {
+    const emitLiveCandles = (incoming: Candle[], barCount: number) => {
       const prev = candlesRef.current;
       const wasSimulated = modeRef.current !== 'LIVE';
 
       modeRef.current = 'LIVE';
       setMode('LIVE');
       setLatestCandle(incoming[incoming.length - 1] ?? null);
+      setStoredBarsReturned(barCount);
 
       if (wasSimulated || prev.length === 0) {
         candlesRef.current = incoming;
@@ -151,6 +154,7 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
         candlesRef.current = fresh;
         versionRef.current += 1;
         setLatestCandle(fresh[fresh.length - 1] ?? null);
+        setStoredBarsReturned(fresh.length);
         setBatch({
           kind: 'reset',
           preserveView: wasLive,
@@ -174,6 +178,7 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
       candlesRef.current = next;
       versionRef.current += 1;
       setLatestCandle(nextLast);
+      setStoredBarsReturned(next.length);
       setBatch({
         kind: 'patch',
         updates,
@@ -207,13 +212,13 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
         }
 
         const payload: unknown = await response.json();
-        const normalized = normalizeCandles(payload);
+        const normalized = normalizeMarketResponse(payload);
         if (!normalized) {
           throw new Error('Invalid candle payload');
         }
 
         if (!cancelled) {
-          emitLiveCandles(normalized);
+          emitLiveCandles(normalized.candles, normalized.storedBarsReturned);
         }
       } catch {
         if (!cancelled && allowSimulatedTick) {
@@ -245,5 +250,5 @@ export function useMarketFeed(symbol: SymbolCode, timeframe: Timeframe) {
     };
   }, [symbol, timeframe]);
 
-  return { mode, latestCandle, batch };
+  return { mode, latestCandle, storedBarsReturned, batch };
 }
