@@ -1,0 +1,6 @@
+{
+  "name": "Chart Viewer",
+  "description": "Minimal live interactive candlestick chart viewer for forex and gold pairs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

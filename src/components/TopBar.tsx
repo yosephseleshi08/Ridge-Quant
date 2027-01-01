@@ -1,0 +1,109 @@
+import { ChevronDown } from 'lucide-react';
+import {
+  ConnectionMode,
+  SYMBOLS,
+  SymbolCode,
+  TIMEFRAMES,
+  Timeframe,
+} from '../types/market';
+
+interface TopBarProps {
+  symbol: SymbolCode;
+  timeframe: Timeframe;
+  mode: ConnectionMode;
+  onSymbolChange: (symbol: SymbolCode) => void;
+  onTimeframeChange: (timeframe: Timeframe) => void;
+}
+
+export function TopBar({
+  symbol,
+  timeframe,
+  mode,
+  onSymbolChange,
+  onTimeframeChange,
+}: TopBarProps) {
+  const isLive = mode === 'LIVE';
+
+  return (
+    <header className="h-12 w-full shrink-0 bg-[#0f172a] border-b border-slate-800/80 px-4 sm:px-5 flex items-center justify-between gap-4 select-none">
+      {/* Left: App title + selectors */}
+      <div className="flex items-center gap-4 sm:gap-6 min-w-0">
+        <h1 className="text-sm sm:text-[15px] font-semibold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
+          Chart Viewer
+        </h1>
+
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Pair Selector Dropdown */}
+          <div className="relative flex items-center">
+            <label htmlFor="pair-select" className="sr-only">
+              Currency Pair
+            </label>
+            <select
+              id="pair-select"
+              value={symbol}
+              onChange={(event) => onSymbolChange(event.target.value as SymbolCode)}
+              className="appearance-none bg-[#080c14] hover:bg-slate-900 border border-slate-700/80 rounded-md pl-3 pr-8 py-1.5 text-xs font-mono font-medium tracking-wide text-slate-100 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+            >
+              {SYMBOLS.map((pair) => (
+                <option key={pair} value={pair}>
+                  {pair}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-slate-400"
+              aria-hidden="true"
+            />
+          </div>
+
+          {/* Timeframe Segmented Selector */}
+          <div
+            role="group"
+            aria-label="Timeframe"
+            className="flex items-center bg-[#080c14] border border-slate-800 rounded-md p-0.5"
+          >
+            {TIMEFRAMES.map((tf) => {
+              const active = tf === timeframe;
+              return (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => onTimeframeChange(tf)}
+                  aria-pressed={active}
+                  className={`px-2.5 py-1 text-xs font-mono font-medium rounded-[4px] whitespace-nowrap shrink-0 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 ${
+                    active
+                      ? 'bg-slate-800 text-slate-100'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {tf}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Right: Connection Status Dot */}
+      <div
+        className="flex items-center gap-2 shrink-0"
+        aria-live="polite"
+        title={isLive ? 'Connected to localhost:8000' : 'Using simulated offline data'}
+      >
+        <span
+          className={`h-2 w-2 rounded-full shrink-0 ${
+            isLive ? 'bg-[#10b981]' : 'bg-[#f59e0b]'
+          }`}
+          aria-hidden="true"
+        />
+        <span
+          className={`text-[11px] font-mono font-medium tracking-wider whitespace-nowrap shrink-0 ${
+            isLive ? 'text-[#10b981]' : 'text-[#f59e0b]'
+          }`}
+        >
+          {mode}
+        </span>
+      </div>
+    </header>
+  );
+}
