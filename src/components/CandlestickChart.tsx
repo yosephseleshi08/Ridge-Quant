@@ -6,24 +6,39 @@ import {
   CrosshairMode,
   IChartApi,
   ISeriesApi,
+  ISeriesMarkersPluginApi,
   LogicalRange,
+  Time,
   UTCTimestamp,
   createChart,
+  createSeriesMarkers,
 } from 'lightweight-charts';
 import { MarketUpdateBatch } from '../hooks/useMarketFeed';
 import { Candle, ConnectionMode, SYMBOL_SPECS, SymbolCode, Timeframe } from '../types/market';
+import { CandleDirection, formatBrokerTimestamp } from '../utils/candleFinder';
 import { formatPrice } from '../utils/marketSimulator';
+
+export interface HighlightedCandleTarget {
+  symbol: SymbolCode;
+  timeframe: Timeframe;
+  candle: Candle;
+  direction: CandleDirection;
+  nonce: number;
+}
 
 const HIGHER_TIMEFRAMES = new Set<Timeframe>(['D1', 'W1', 'MN1', 'MN3', 'MN6', 'Y1']);
 
 interface CandlestickChartProps {
   symbol: SymbolCode;
+  timeframe: Timeframe;
   mode: ConnectionMode;
   batch: MarketUpdateBatch | null;
   latestCandle: Candle | null;
   barCount: number;
   isLoadingOlder: boolean;
   droppedBarCount: number;
+  highlightedCandle: HighlightedCandleTarget | null;
+  onClearHighlight: () => void;
   onLoadOlderHistory: () => void;
 }
 
@@ -43,22 +58,29 @@ function toChartCandle(candle: Candle): CandlestickData<UTCTimestamp> {
 
 export function CandlestickChart({
   symbol,
+  timeframe,
   mode,
   batch,
   latestCandle,
   barCount,
   isLoadingOlder,
   droppedBarCount,
+  highlightedCandle,
+  onClearHighlight,
   onLoadOlderHistory,
 }: CandlestickChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const loadedCandlesRef = useRef<Candle[]>([]);
+  const lastNavigatedNonceRef = useRef<number>(-1);
   const hoveredRef = useRef<boolean>(false);
   const modeRef = useRef<ConnectionMode>(mode);
   const onLoadOlderRef = useRef(onLoadOlderHistory);
 
   const [hoveredCandle, setHoveredCandle] = useState<Candle | null>(null);
+  const [highlightNotLoaded, setHighlightNotLoaded] = useState<boolean>(false);
 
   useEffect(() => {
     modeRef.current = mode;
@@ -150,6 +172,7 @@ export function CandlestickChart({
 
     chartRef.current = chart;
     seriesRef.current = series;
+    markersRef.current = createSeriesMarkers<Time>(series, []);
 
     const handleCrosshairMove = (param: Parameters<Parameters<IChartApi['subscribeCrosshairMove']>[0]>[0]) => {
       if (!param.point || !param.time || param.point.x < 0 || param.point.y < 0) {
@@ -198,6 +221,8 @@ export function CandlestickChart({
       resizeObserver.disconnect();
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleLogicalRangeChange);
       chart.unsubscribeCrosshairMove(handleCrosshairMove);
+      markersRef.current?.detach();
+      markersRef.current = null;
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
@@ -241,6 +266,7 @@ export function CandlestickChart({
     });
 
     if (batch.kind === 'clear') {
+      loadedCandlesRef.current = [];
       series.setData([]);
       hoveredRef.current = false;
       setHoveredCandle(null);
@@ -248,6 +274,7 @@ export function CandlestickChart({
     }
 
     if (batch.kind === 'prepend') {
+      loadedCandlesRef.current = batch.candles;
       const savedRange = chart.timeScale().getVisibleLogicalRange();
       series.setData(batch.candles.map(toChartCandle));
       if (savedRange) {
@@ -260,6 +287,7 @@ export function CandlestickChart({
     }
 
     if (batch.kind === 'reset') {
+      loadedCandlesRef.current = batch.candles;
       const savedRange = batch.preserveView
         ? chart.timeScale().getVisibleLogicalRange()
         : null;
@@ -279,10 +307,66 @@ export function CandlestickChart({
       return;
     }
 
+    // Track tail updates locally so Candle Finder jumps always find newly opened bars
+    const existing = loadedCandlesRef.current.slice();
     for (const candle of batch.updates) {
       series.update(toChartCandle(candle));
+      const idx = existing.findIndex((c) => c.time === candle.time);
+      if (idx >= 0) {
+        existing[idx] = candle;
+      } else {
+        existing.push(candle);
+      }
     }
+    loadedCandlesRef.current = existing;
   }, [batch]);
+
+  // Apply visual marker and navigate to highlighted Candle Finder target when loaded on the chart
+  useEffect(() => {
+    const markersPlugin = markersRef.current;
+    const chart = chartRef.current;
+    if (!markersPlugin || !chart) return;
+
+    if (
+      !highlightedCandle ||
+      highlightedCandle.symbol !== symbol ||
+      highlightedCandle.timeframe !== timeframe
+    ) {
+      markersPlugin.setMarkers([]);
+      setHighlightNotLoaded(false);
+      return;
+    }
+
+    const targetTime = highlightedCandle.candle.time;
+    const targetIndex = loadedCandlesRef.current.findIndex((c) => c.time === targetTime);
+
+    if (targetIndex === -1) {
+      markersPlugin.setMarkers([]);
+      setHighlightNotLoaded(loadedCandlesRef.current.length > 0);
+      return;
+    }
+
+    setHighlightNotLoaded(false);
+    markersPlugin.setMarkers([
+      {
+        time: targetTime as UTCTimestamp,
+        position: 'aboveBar',
+        shape: 'arrowDown',
+        color: '#f59e0b',
+        text: highlightedCandle.direction,
+        size: 1.5,
+      },
+    ]);
+
+    if (lastNavigatedNonceRef.current !== highlightedCandle.nonce) {
+      lastNavigatedNonceRef.current = highlightedCandle.nonce;
+      const total = loadedCandlesRef.current.length;
+      const halfWindow = 32;
+      const from = Math.max(0, targetIndex - halfWindow);
+      const to = Math.min(total - 1 + RIGHT_OFFSET_BARS, targetIndex + halfWindow);
+      chart.timeScale().setVisibleLogicalRange({ from, to });
+    }
+  }, [highlightedCandle, symbol, timeframe, batch]);
 
   const activeCandle = hoveredCandle ?? latestCandle;
   const isBullish = activeCandle ? activeCandle.close >= activeCandle.open : true;
@@ -350,6 +434,30 @@ export function CandlestickChart({
           )}
         </div>
       )}
+
+      {/* Compact indicator when a Candle Finder result is highlighted */}
+      {highlightedCandle &&
+        highlightedCandle.symbol === symbol &&
+        highlightedCandle.timeframe === timeframe && (
+          <div className="absolute top-3 right-16 sm:right-20 z-10 flex items-center gap-2 bg-[#0f172a]/95 border border-amber-500/40 rounded-md px-2.5 py-1 text-[11px] font-mono text-amber-300">
+            <span>
+              {(() => {
+                const ts = formatBrokerTimestamp(highlightedCandle.candle.time);
+                return highlightNotLoaded
+                  ? `Found ${ts.date} ${ts.time} (scroll left to load)`
+                  : `Candle: ${ts.date} ${ts.time} (${highlightedCandle.direction})`;
+              })()}
+            </span>
+            <button
+              type="button"
+              onClick={onClearHighlight}
+              aria-label="Clear highlighted candle"
+              className="text-slate-400 hover:text-slate-100 underline underline-offset-2 cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        )}
 
       {/* Full-bleed lightweight-charts canvas container */}
       <div ref={containerRef} className="w-full h-full" />

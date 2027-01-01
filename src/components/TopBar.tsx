@@ -1,4 +1,4 @@
-import { ChevronDown, RefreshCw } from 'lucide-react';
+import { ChevronDown, RefreshCw, Search } from 'lucide-react';
 import {
   ConnectionMode,
   SYMBOLS,
@@ -17,6 +17,7 @@ interface TopBarProps {
   onTimeframeChange: (timeframe: Timeframe) => void;
   onReconnect: () => void;
   onExitSimulated: () => void;
+  onOpenCandleFinder: () => void;
 }
 
 const STATUS_STYLES: Record<ConnectionMode, { dot: string; text: string }> = {
@@ -36,6 +37,7 @@ export function TopBar({
   onTimeframeChange,
   onReconnect,
   onExitSimulated,
+  onOpenCandleFinder,
 }: TopBarProps) {
   const statusStyle = STATUS_STYLES[mode];
 
@@ -129,8 +131,18 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Right: Reconnect control + Honest 4-state status indicator */}
-      <div className="flex items-center gap-2.5 shrink-0 w-full md:w-auto justify-end">
+      {/* Right: Find Candle + Reconnect control + Honest 4-state status indicator */}
+      <div className="flex items-center gap-2 shrink-0 w-full md:w-auto justify-end">
+        <button
+          type="button"
+          onClick={onOpenCandleFinder}
+          title="Search for a specific historical candle by date and opening time"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700/80 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70"
+        >
+          <Search className="h-3 w-3 text-slate-300" aria-hidden="true" />
+          Find Candle
+        </button>
+
         {mode === 'SIMULATED' ? (
           <button
             type="button"

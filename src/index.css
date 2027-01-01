@@ -24,6 +24,11 @@
     background-color: #0f172a;
     color: #f1f5f9;
   }
+
+  input[type='date'],
+  input[type='time'] {
+    color-scheme: dark;
+  }
 }
 
 @layer utilities {

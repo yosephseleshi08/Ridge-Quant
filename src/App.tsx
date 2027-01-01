@@ -1,8 +1,13 @@
-import { useCallback, useState } from 'react';
-import { CandlestickChart } from './components/CandlestickChart';
+import { useCallback, useRef, useState } from 'react';
+import { CandleFinderModal } from './components/CandleFinderModal';
+import {
+  CandlestickChart,
+  HighlightedCandleTarget,
+} from './components/CandlestickChart';
 import { TopBar } from './components/TopBar';
 import { useMarketFeed } from './hooks/useMarketFeed';
 import { SymbolCode, Timeframe } from './types/market';
+import { CandleFoundResponse } from './utils/candleFinder';
 
 function formatTimestamp(ms: number | null): string {
   if (!ms) return '';
@@ -18,6 +23,9 @@ export default function App() {
   const [timeframe, setTimeframe] = useState<Timeframe>('M15');
   const [useSimulatedPreview, setUseSimulatedPreview] = useState<boolean>(false);
   const [reconnectVersion, setReconnectVersion] = useState<number>(0);
+  const [isCandleFinderOpen, setIsCandleFinderOpen] = useState<boolean>(false);
+  const [highlightedCandle, setHighlightedCandle] = useState<HighlightedCandleTarget | null>(null);
+  const highlightNonceRef = useRef<number>(0);
 
   const {
     mode,
@@ -47,6 +55,39 @@ export default function App() {
     setReconnectVersion((prev) => prev + 1);
   }, []);
 
+  const handleOpenCandleFinder = useCallback(() => {
+    setIsCandleFinderOpen(true);
+  }, []);
+
+  const handleCloseCandleFinder = useCallback(() => {
+    setIsCandleFinderOpen(false);
+  }, []);
+
+  const handleCandleFound = useCallback(
+    (found: CandleFoundResponse, shouldJump: boolean) => {
+      if (!shouldJump) return;
+      highlightNonceRef.current += 1;
+      if (found.symbol !== symbol) {
+        setSymbol(found.symbol);
+      }
+      if (found.timeframe !== timeframe) {
+        setTimeframe(found.timeframe);
+      }
+      setHighlightedCandle({
+        symbol: found.symbol,
+        timeframe: found.timeframe,
+        candle: found.candle,
+        direction: found.direction,
+        nonce: highlightNonceRef.current,
+      });
+    },
+    [symbol, timeframe]
+  );
+
+  const handleClearHighlight = useCallback(() => {
+    setHighlightedCandle(null);
+  }, []);
+
   return (
     <div className="h-dvh w-screen overflow-hidden flex flex-col bg-[#080c14] text-slate-100">
       <TopBar
@@ -59,6 +100,7 @@ export default function App() {
         onTimeframeChange={setTimeframe}
         onReconnect={handleReconnect}
         onExitSimulated={handleExitSimulated}
+        onOpenCandleFinder={handleOpenCandleFinder}
       />
 
       {/* Explicit transparency banners so simulated or stale data is never mistaken for live MT5 prices */}
@@ -102,12 +144,15 @@ export default function App() {
       <div className="relative flex-1 min-h-0 flex flex-col">
         <CandlestickChart
           symbol={symbol}
+          timeframe={timeframe}
           mode={mode}
           batch={batch}
           latestCandle={latestCandle}
           barCount={storedBarsReturned}
           isLoadingOlder={isLoadingOlder}
           droppedBarCount={droppedBarCount}
+          highlightedCandle={highlightedCandle}
+          onClearHighlight={handleClearHighlight}
           onLoadOlderHistory={loadOlderHistory}
         />
 
@@ -169,6 +214,14 @@ export default function App() {
           </div>
         )}
       </div>
+
+      <CandleFinderModal
+        isOpen={isCandleFinderOpen}
+        defaultSymbol={symbol}
+        defaultTimeframe={timeframe}
+        onClose={handleCloseCandleFinder}
+        onCandleFound={handleCandleFound}
+      />
     </div>
   );
 }

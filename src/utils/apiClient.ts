@@ -136,3 +136,111 @@ export async function fetchOlderHistory(
 
   return normalized;
 }
+
+export function buildCandleUrl(
+  symbol: SymbolCode,
+  timeframe: Timeframe,
+  timestampUnixSeconds: number
+): string {
+  return `/api/candle?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&timestamp=${encodeURIComponent(String(Math.floor(timestampUnixSeconds)))}`;
+}
+
+export async function fetchExactCandle(
+  symbol: SymbolCode,
+  timeframe: Timeframe,
+  timestampUnixSeconds: number,
+  signal?: AbortSignal
+): Promise<import('./candleFinder').CandleSearchResult> {
+  const { classifyCandleDirection } = await import('./candleFinder');
+  const response = await fetch(buildCandleUrl(symbol, timeframe, timestampUnixSeconds), {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    signal,
+    cache: 'no-store',
+  });
+
+  if (response.status === 404) {
+    let message =
+      'No matching historical candle was found for the selected symbol, timeframe, date, and time.';
+    try {
+      const payload = (await response.json()) as Record<string, unknown>;
+      if (typeof payload.message === 'string' && payload.message.trim()) {
+        message = payload.message.trim();
+      }
+    } catch {
+      // Keep default explanation
+    }
+    return {
+      found: false,
+      error: 'CANDLE NOT FOUND',
+      message,
+      symbol,
+      timeframe,
+      timestamp: Math.floor(timestampUnixSeconds),
+    };
+  }
+
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, 'Candle search'));
+  }
+
+  const payload = (await response.json()) as Record<string, unknown>;
+  if (payload.found === false) {
+    return {
+      found: false,
+      error: 'CANDLE NOT FOUND',
+      message:
+        typeof payload.message === 'string' && payload.message.trim()
+          ? payload.message.trim()
+          : 'No matching historical candle was found for the selected symbol, timeframe, date, and time.',
+      symbol,
+      timeframe,
+      timestamp: Math.floor(timestampUnixSeconds),
+    };
+  }
+
+  const rawCandle = payload.candle as Record<string, unknown> | undefined;
+  if (!rawCandle) {
+    throw new Error('Backend returned an invalid candle search response');
+  }
+
+  const time = Number(rawCandle.time);
+  const open = Number(rawCandle.open);
+  const high = Number(rawCandle.high);
+  const low = Number(rawCandle.low);
+  const close = Number(rawCandle.close);
+  const eps = 1e-12;
+
+  if (
+    !Number.isFinite(time) ||
+    time !== Math.floor(timestampUnixSeconds) ||
+    !Number.isFinite(open) ||
+    !Number.isFinite(high) ||
+    !Number.isFinite(low) ||
+    !Number.isFinite(close) ||
+    open <= 0 ||
+    high <= 0 ||
+    low <= 0 ||
+    close <= 0 ||
+    high + eps < low ||
+    high + eps < Math.max(open, close) ||
+    low - eps > Math.min(open, close)
+  ) {
+    throw new Error('Backend returned invalid OHLC data for the requested candle');
+  }
+
+  const source =
+    payload.source === 'history/older' || payload.source === 'market'
+      ? payload.source
+      : undefined;
+
+  return {
+    found: true,
+    symbol,
+    timeframe,
+    timestamp: time,
+    source,
+    direction: classifyCandleDirection(open, close),
+    candle: { time, open, high, low, close },
+  };
+}
